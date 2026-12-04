@@ -2,7 +2,7 @@ import {isSecondFactorPasswordOnly} from "./secondFactorPolicy";
 import {nativeEmailLoginEnabled,assertNativeEmailAccount} from "./nativeEmailLogin";
 import {randomBytes,timingSafeEqual} from "node:crypto";
 import type {Pool,RowDataPacket} from "mysql2/promise";
-import type {Request} from "express";
+import type {Request,Response} from "express";
 import jwt from "jsonwebtoken";
 import {TRPCError} from "@trpc/server";
 import {COOKIE_NAME} from "../shared/const";
@@ -10,6 +10,7 @@ import {EMAIL_CODE_REQUIRED} from "../shared/networkAccess";
 import {accountFingerprint,agentHash,authSecret,fingerprint,type NetworkUser,type EmailProof} from "./networkAccess";
 
 export const TRUST_COOKIE="__Host-srougi_trusted";
+export const trustCookieName=(userId:number)=>`__Host-srougi_trusted_${userId}`;
 export const TRUST_DAYS=30;
 export const secondFactorEnabled=()=>process.env.SECOND_FACTOR_ENABLED==="true";
 export const trustCookieOptions={httpOnly:true,secure:true,sameSite:"strict" as const,path:"/",maxAge:TRUST_DAYS*86400000};
@@ -46,13 +47,18 @@ export class TrustedDeviceStore {
       return secret===undefined || (/^[a-f0-9]{64}$/.test(secret) && timingSafeEqual(Buffer.from(row.tokenHash,"hex"),Buffer.from(fingerprint("trusted:"+secret),"hex")));
     }finally{db.release();}
   }
-  async fromCookie(user:NetworkUser,req:Request) {
-    const value=cookie(req,TRUST_COOKIE);
+  async fromCookie(user:NetworkUser,req:Request,res?:Response) {
+    const accountCookie=cookie(req,trustCookieName(user.id));
+    const value=accountCookie || cookie(req,TRUST_COOKIE);
     if(!value || !/^[a-f0-9]{64}\.[a-f0-9]{64}$/.test(value)){
       logTrust(user.id,"rejected",value?"malformed_cookie":"missing_cookie");return null;
     }
     const [id,secret]=value.split(".");
-    if(await this.valid(user,req,id,secret)){logTrust(user.id,"accepted");return id;}
+    if(await this.valid(user,req,id,secret)){
+      // Move existing trusted browsers to the per-account cookie on their next login.
+      if(!accountCookie && res)res.cookie(trustCookieName(user.id),value,trustCookieOptions);
+      logTrust(user.id,"accepted");return id;
+    }
     // Only investigate rejected logins. Never log the cookie, token, hashes or user agent.
     const db=await this.pool.getConnection();
     try{

@@ -1,6 +1,6 @@
 import {beforeAll,beforeEach,afterAll,describe,it,expect,vi} from "vitest";
 import mysql from "mysql2/promise";
-import {TrustedDeviceStore,TRUST_COOKIE,trustCookieOptions} from "./trustedDevices";
+import {TrustedDeviceStore,TRUST_COOKIE,trustCookieName,trustCookieOptions} from "./trustedDevices";
 import {prepareNetworkAccess} from "./prepareNetworkAccess";
 const url=process.env.SROUGI_DEVICE_TEST_DATABASE_URL;
 if(url){const u=new URL(url);if(!["127.0.0.1","localhost","[::1]"].includes(u.hostname)||!/^\/srougi_test_devices[a-z0-9_]*$/.test(u.pathname))throw Error("Trusted-device tests require isolated localhost database");}
@@ -37,6 +37,17 @@ expect(await store.fromCookie(user,req(TRUST_COOKIE+"="+c.id+"."+"0".repeat(64))
 expect(await store.fromCookie({...user,id:2},r)).toBeNull();
 expect(await store.fromCookie(user,req(r.headers.cookie,"Other"))).toBeNull();
 for(const other of [{...user,password:"changed"},{...user,email:"other@example.invalid"}])expect(await store.fromCookie(other,r)).toBeNull();
+});
+it("preserva a confiança de duas contas no mesmo navegador e migra o cookie antigo",async()=>{
+  const other={id:2,email:"other@example.invalid",password:"other-synthetic-hash"};
+  await pool.query("INSERT INTO users(id,email,password) VALUES(?,?,?)",[other.id,other.email,other.password]);
+  const first=await store.create(user,req()),second=await store.create(other,req());
+  const shared=req(`${trustCookieName(user.id)}=${first.token}; ${trustCookieName(other.id)}=${second.token}; ${TRUST_COOKIE}=${second.token}`);
+  expect(await store.fromCookie(user,shared)).toBe(first.id);
+  expect(await store.fromCookie(other,shared)).toBe(second.id);
+  const response={cookie:vi.fn()};
+  expect(await store.fromCookie(user,req(`${TRUST_COOKIE}=${first.token}`),response as any)).toBe(first.id);
+  expect(response.cookie).toHaveBeenCalledWith(trustCookieName(user.id),first.token,trustCookieOptions);
 });
 it("revoga todos os dispositivos da conta e invalida prova de sessão lembrada",async()=>{
 const a=await store.create(user,req()),b=await store.create(user,req());
