@@ -1,7 +1,8 @@
-export type ChatAlertPreferences={sound:boolean;push:boolean};
+export type ChatSound="discreto"|"normal";
+export type ChatAlertPreferences={sound:boolean;push:boolean;soundMode:ChatSound};
 export function readChatAlertPreferences(userId:number):ChatAlertPreferences {
-  try {const value=JSON.parse(localStorage.getItem(`chatmed-alerts:${userId}`)||"{}");return {sound:value.sound!==false,push:value.push===true};}
-  catch{return {sound:true,push:false};}
+  try {const value=JSON.parse(localStorage.getItem(`chatmed-alerts:${userId}`)||"{}");return {sound:value.sound!==false,push:value.push===true,soundMode:value.soundMode==="discreto"?"discreto":"normal"};}
+  catch{return {sound:true,push:false,soundMode:"normal"};}
 }
 export function saveChatAlertPreferences(userId:number,value:ChatAlertPreferences) {
   try{localStorage.setItem(`chatmed-alerts:${userId}`,JSON.stringify(value));}catch{}
@@ -37,9 +38,26 @@ export async function unlockChatSound() {
     return audio.state==="running";
   }catch{return false;}
 }
-export function playChatSound() {
+export function playChatSound(mode:ChatSound="normal") {
   if(!audio || audio.state!=="running")return false;
   try {
+    if(mode==="normal") {
+      // The approved single TURI: two bright notes, with no repeated calls.
+      // Synthesize the same waveform as the preview, without a network request.
+      const buffer=audio.createBuffer(1,Math.ceil(.27*audio.sampleRate),audio.sampleRate);
+      const samples=buffer.getChannelData(0);
+      for(let i=0;i<samples.length;i++) {
+        const time=i/audio.sampleRate;
+        const note=time<.14?0:1,phase=time-note*.14;
+        if(phase>=.13)continue;
+        const frequency=note===0?1100:1500;
+        const envelope=Math.min(phase/.008,1)*Math.min((.13-phase)/.02,1);
+        samples[i]=.4*envelope*(Math.sin(2*Math.PI*frequency*phase)+.3*Math.sin(2*Math.PI*frequency*3*phase))/1.3;
+      }
+      const source=audio.createBufferSource();
+      source.buffer=buffer;source.connect(audio.destination);
+      source.onended=()=>source.disconnect();source.start();return true;
+    }
     const start=audio.currentTime;
     [660,880].forEach((frequency,index)=>{
       const oscillator=audio!.createOscillator(),gain=audio!.createGain();
@@ -53,11 +71,11 @@ export function playChatSound() {
 export function pushSupported() {
   return window.isSecureContext && "Notification" in window && "serviceWorker" in navigator && "PushManager" in window;
 }
-export async function playNewChatSound(userId:number,messageId:number) {
+export async function playNewChatSound(userId:number,messageId:number,mode:ChatSound="normal") {
   const play=()=>{
     const key=`chatmed-last-sound:${userId}`;
     try{if(Number(localStorage.getItem(key))>=messageId)return;}catch{}
-    if(playChatSound())try{localStorage.setItem(key,String(messageId));}catch{}
+    if(playChatSound(mode))try{localStorage.setItem(key,String(messageId));}catch{}
   };
   // Serialize across tabs so one message produces at most one local chime.
   if(navigator.locks)await navigator.locks.request(`chatmed-sound:${userId}`,play);
