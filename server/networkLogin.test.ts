@@ -44,7 +44,7 @@ describe("login em duas etapas",()=>{
     fixtures.verify.mockResolvedValue({user,proof:{emailCodeAt:123,emailCodeIp:"",emailCodeAgent:"fixture",emailCodeAccount:"fixture"}});
     const s=session();await s.caller.customAuth.verifyLoginCode({challengeId:"a".repeat(64),code:"123456",trustDevice:true});
     expect(fixtures.create).toHaveBeenCalledOnce();
-    expect(s.cookie).toHaveBeenCalledWith("__Host-srougi_trusted","synthetic-device-token",expect.objectContaining({httpOnly:true,secure:true,sameSite:"strict",maxAge:30*86400000}));
+    expect(s.cookie).toHaveBeenCalledWith("__Host-srougi_trusted_1","synthetic-device-token",expect.objectContaining({httpOnly:true,secure:true,sameSite:"strict",maxAge:30*86400000}));
     const app=s.cookie.mock.calls.find(c=>c[0]==="app_session_id");
     expect(jwt.verify(app![1],"synthetic-network-route-key")).toHaveProperty("trustedDeviceId","b".repeat(64));
   });

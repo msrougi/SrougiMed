@@ -80,7 +80,7 @@ export async function beginNetworkLogin(user:NetworkUser,req:Request,res?:Respon
   if(decision==="deny")throw new TRPCError({code:"FORBIDDEN",message:OFFICE_ONLY_ERROR});
   if(decision==="code"){
     if(secondFactorEnabled()){
-      const id=await (await trustedDeviceStore()).fromCookie(user,req);
+      const id=await (await trustedDeviceStore()).fromCookie(user,req,res);
       if(id)return {trustedProof:{...makeEmailProof(user,req),trustedDeviceId:id}};
     }
     if(nativeEmailLoginEnabled()){if(!res)throw Error("NATIVE_EMAIL_RESPONSE_REQUIRED");return prepareNativeEmailLogin(user,req,res);}

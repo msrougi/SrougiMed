@@ -2,7 +2,7 @@ import {nativeEmailLoginEnabled,sendNativeEmailCode,NATIVE_PENDING_COOKIE,native
 import {isSecondFactorPasswordOnly} from "./secondFactorPolicy";
 import {accessLoginFlowEnabled,biaDeviceAccessEnabled,cloudflareLoginCallbackEnabled,isBiaDeviceAccessUser,isBiaPasswordOnly,issueSelectiveSession,startCloudflareLogin,ACCESS_PENDING_COOKIE} from "./cloudflareLoginFlow";
 import {cloudflareAccessEnabled,assertAccessUser} from "./cloudflareAccess";
-import {secondFactorEnabled,trustedDeviceStore,TRUST_COOKIE,trustCookieOptions} from "./trustedDevices";
+import {secondFactorEnabled,trustedDeviceStore,TRUST_COOKIE,trustCookieName,trustCookieOptions} from "./trustedDevices";
 import { recordNumberSchema } from "../shared/recordNumber";
 import { chatMedRouter } from "./chatMedRouter";
 import {chatAlertsRouter,removeChatPushSession} from "./chatPush";
@@ -68,9 +68,10 @@ export const appRouter = router({
       const result=await (await emailCodeStore()).verify(input.challengeId,input.code,ctx.req);
       if(secondFactorEnabled() && input.trustDevice){
         const trusted=await (await trustedDeviceStore()).create(result.user as any,ctx.req);
-        ctx.res.cookie(TRUST_COOKIE,trusted.token,trustCookieOptions);
+        ctx.res.cookie(trustCookieName(result.user.id),trusted.token,trustCookieOptions);
         result.proof.trustedDeviceId=trusted.id;
       } else if(secondFactorEnabled()){
+        ctx.res.clearCookie(trustCookieName(result.user.id),{...trustCookieOptions,maxAge:-1});
         ctx.res.clearCookie(TRUST_COOKIE,{...trustCookieOptions,maxAge:-1});
       }
       if(nativeEmailLoginEnabled())ctx.res.clearCookie(NATIVE_PENDING_COOKIE,nativePendingOptions);
