@@ -65,11 +65,25 @@ describe("alertas do ChatMed",()=>{
     expect(hasNewIncoming(previous,[{peerId:null,lastIncomingId:11,unread:0}])).toBe(false);
   });
   it("isola preferências por conta e tolera armazenamento inválido",()=>{
-    saveChatAlertPreferences(1,{sound:false,push:true});
-    expect(readChatAlertPreferences(1)).toEqual({sound:false,push:true});
-    expect(readChatAlertPreferences(2)).toEqual({sound:true,push:false});
+    saveChatAlertPreferences(1,{sound:false,push:true,soundMode:"discreto"});
+    expect(readChatAlertPreferences(1)).toEqual({sound:false,push:true,soundMode:"discreto"});
+    expect(readChatAlertPreferences(2)).toEqual({sound:true,push:false,soundMode:"normal"});
     localStorage.setItem("chatmed-alerts:1","invalid");
-    expect(readChatAlertPreferences(1)).toEqual({sound:true,push:false});
+    expect(readChatAlertPreferences(1)).toEqual({sound:true,push:false,soundMode:"normal"});
+  });
+  it("mantém o modo escolhido ao reabrir e preserva o silêncio sem pedir notificações",()=>{
+    localStorage.setItem("chatmed-alerts:1",JSON.stringify({sound:false,push:false}));
+    const view=render(<Fixture/>);
+    fireEvent.click(screen.getByRole("button",{name:"Avisos do ChatMed"}));
+    const sound=screen.getByRole("combobox",{name:"Som do ChatMed"}) as HTMLSelectElement;
+    expect(sound.value).toBe("normal");
+    fireEvent.change(sound,{target:{value:"discreto"}});
+    expect(readChatAlertPreferences(1)).toEqual({sound:false,push:false,soundMode:"discreto"});
+    expect(api.permission).not.toHaveBeenCalled();expect(api.subscribe).not.toHaveBeenCalled();
+    view.unmount();render(<Fixture/>);
+    fireEvent.click(screen.getByRole("button",{name:"Avisos do ChatMed"}));
+    expect((screen.getByRole("combobox",{name:"Som do ChatMed"}) as HTMLSelectElement).value).toBe("discreto");
+    expect(screen.getByRole("button",{name:"Som desligado"})).toBeTruthy();
   });
   it("atualiza título, limpa contador e permite silenciar sem pedir permissão",()=>{
     const view=render(<Fixture/>);expect(document.title).toBe("(2) SrougiMed");

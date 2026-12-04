@@ -3,6 +3,26 @@ import {beforeEach,afterEach,describe,it,expect,vi} from "vitest";
 beforeEach(()=>{vi.useFakeTimers();vi.resetModules();});
 afterEach(()=>{vi.clearAllTimers();vi.useRealTimers();vi.unstubAllGlobals();delete (navigator as any).serviceWorker;});
 describe("esperas limitadas dos avisos",()=>{
+  it("toca um único TURI no modo normal e mantém o som discreto disponível",async()=>{
+    let samples!:Float32Array;
+    const source={buffer:null,connect:vi.fn(),disconnect:vi.fn(),start:vi.fn(),onended:null};
+    const oscillators:any[]=[];
+    const context={state:"running",sampleRate:44100,currentTime:0,destination:{},
+      createBuffer:vi.fn((_channels:number,length:number)=>{samples=new Float32Array(length);return {getChannelData:()=>samples};}),
+      createBufferSource:vi.fn(()=>source),
+      createOscillator:()=>{const oscillator={frequency:{value:0},connect:vi.fn(),start:vi.fn(),stop:vi.fn()};oscillators.push(oscillator);return oscillator;},
+      createGain:()=>({connect:vi.fn(),gain:{setValueAtTime:vi.fn(),linearRampToValueAtTime:vi.fn(),exponentialRampToValueAtTime:vi.fn()}}),
+    };
+    vi.stubGlobal("AudioContext",function(){return context;});
+    const {unlockChatSound,playChatSound}=await import("./chatAlerts");
+    await unlockChatSound();expect(playChatSound("normal")).toBe(true);
+    expect(source.start).toHaveBeenCalledTimes(1);
+    expect(samples.length/44100).toBeCloseTo(.27);
+    expect(Math.max(...samples)).toBeGreaterThan(.2);
+    expect(samples.slice(Math.ceil(.13*44100),Math.floor(.14*44100)).every(value=>value===0)).toBe(true);
+    expect(playChatSound("discreto")).toBe(true);
+    expect(oscillators.map(oscillator=>oscillator.frequency.value)).toEqual([660,880]);
+  });
   it("libera a operação após timeout e ignora conclusão tardia",async()=>{
     const {chatAlertStep}=await import("./chatAlerts");
     let finish!:(value:string)=>void;

@@ -4,7 +4,7 @@ import {trpc} from "@/lib/trpc";
 import {Button} from "./ui/button";
 import {Popover,PopoverTrigger,PopoverContent} from "./ui/popover";
 import {CHAT_ALERT_BODY} from "@shared/chatAlerts";
-import {readChatAlertPreferences,saveChatAlertPreferences,unlockChatSound,playChatSound,playNewChatSound,pushSupported,chatPushRegistration,pushKeyBytes,incomingCursor,hasNewIncoming,chatAlertStep,CHAT_ALERT_DEADLINE_MS,type IncomingThread} from "@/lib/chatAlerts";
+import {readChatAlertPreferences,saveChatAlertPreferences,unlockChatSound,playChatSound,playNewChatSound,pushSupported,chatPushRegistration,pushKeyBytes,incomingCursor,hasNewIncoming,chatAlertStep,CHAT_ALERT_DEADLINE_MS,type IncomingThread,type ChatSound} from "@/lib/chatAlerts";
 
 export default function useChatAlerts({userId,group,threads,unread,onActivity,onOpen}:{
   userId:number;group:string|null|undefined;threads:IncomingThread[]|undefined;unread:number;
@@ -54,10 +54,10 @@ export default function useChatAlerts({userId,group,threads,unread,onActivity,on
   useEffect(()=>{
     if(!threads)return;
     if(cursor.current && cursor.current.group===group && hasNewIncoming(cursor.current.ids,threads)) {
-      if(preferences.sound && (!active || document.visibilityState==="visible"))void playNewChatSound(userId,Math.max(...threads.map(thread=>thread.lastIncomingId || 0)));
+      if(preferences.sound && (!active || document.visibilityState==="visible"))void playNewChatSound(userId,Math.max(...threads.map(thread=>thread.lastIncomingId || 0)),preferences.soundMode);
     }
     cursor.current={group,ids:incomingCursor(threads)};
-  },[threads,group,preferences.sound,active]);
+  },[threads,group,preferences.sound,preferences.soundMode,active]);
   useEffect(()=>{
     const original=document.title.replace(/^\(\d+\) /,"");
     document.title=unread?`(${unread}) ${original}`:original;
@@ -93,11 +93,15 @@ export default function useChatAlerts({userId,group,threads,unread,onActivity,on
   async function toggleSound() {
     const next={...preferences,sound:!preferences.sound};
     setPreferences(next);saveChatAlertPreferences(userId,next);
-    if(next.sound){const ready=await unlockChatSound();if(ready)playChatSound();else setStatus("O navegador ainda não liberou o áudio. Clique em Testar aviso. O som não depende de ativar os avisos externos.");}
+    if(next.sound){const ready=await unlockChatSound();if(ready)playChatSound(next.soundMode);else setStatus("O navegador ainda não liberou o áudio. Clique em Testar aviso. O som não depende de ativar os avisos externos.");}
     if(active)try{await subscribe(next.sound);}catch{setStatus("Som local atualizado; tente ativar novamente para atualizar o som dos avisos externos.");}
   }
+  async function changeSound(soundMode:ChatSound) {
+    const next={...preferences,soundMode};setPreferences(next);saveChatAlertPreferences(userId,next);
+    if(next.sound && await unlockChatSound())playChatSound(soundMode);
+  }
   async function test() {
-    const ready=await unlockChatSound();if(preferences.sound && ready)playChatSound();
+    const ready=await unlockChatSound();if(preferences.sound && ready)playChatSound(preferences.soundMode);
     if(active)try{const registration=await chatPushRegistration();await chatAlertStep(()=>registration.showNotification("SrougiMed · Teste",{body:CHAT_ALERT_BODY,icon:"/icons/app-192.png",tag:"chatmed-test",silent:true,data:{url:"/dashboard?chatmed=1"}}),"mostrar o aviso de teste");}catch{setStatus("O sistema não permitiu mostrar o aviso. Confira as permissões.");return;}
     setStatus(ready?"Teste executado. Se não ouviu, confira o volume e a opção de som.":"Som indisponível neste navegador; os avisos visuais continuam ativos.");
   }
@@ -108,6 +112,13 @@ export default function useChatAlerts({userId,group,threads,unread,onActivity,on
     <PopoverContent align="start" sideOffset={8} aria-label="Configurações de avisos do ChatMed" className="max-h-[var(--radix-popover-content-available-height)] w-80 max-w-[calc(100vw-2rem)] space-y-3 overflow-y-auto rounded-xl text-xs">
       <h3 className="text-sm font-semibold">Avisos do ChatMed</h3>
       <p>Os avisos mostram apenas “Nova mensagem”, sem conteúdo ou dados de pacientes.</p>
+      <label className="flex items-center gap-2">Som:
+        <select aria-label="Som do ChatMed" value={preferences.soundMode} disabled={busy} onChange={event=>void changeSound(event.target.value as ChatSound)} className="h-9 flex-1 rounded-md border border-input bg-background px-3 text-sm">
+          <option value="discreto">Discreto</option>
+          <option value="normal">Normal</option>
+        </select>
+      </label>
+      <p className="text-muted-foreground">Discreto: suave e curto. Normal: mais alto e agudo. Essa escolha vale para o som dentro do ChatMed; avisos externos usam o som do sistema.</p>
       <div className="flex flex-wrap gap-2"><Button size="sm" variant="outline" disabled={busy} onClick={()=>void toggleSound()} aria-pressed={preferences.sound}>Som {preferences.sound?"ligado":"desligado"}</Button>
         <Button size="sm" disabled={busy} onClick={()=>void (active?disable():enable())}>{busy?"Aguarde…":active?"Desativar avisos neste aparelho":"Ativar avisos neste aparelho"}</Button>
         <Button size="sm" variant="outline" disabled={busy} onClick={()=>void test()}>Testar aviso</Button></div>
