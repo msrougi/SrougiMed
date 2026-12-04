@@ -13,6 +13,9 @@ export const TRUST_COOKIE="__Host-srougi_trusted";
 export const TRUST_DAYS=30;
 export const secondFactorEnabled=()=>process.env.SECOND_FACTOR_ENABLED==="true";
 export const trustCookieOptions={httpOnly:true,secure:true,sameSite:"strict" as const,path:"/",maxAge:TRUST_DAYS*86400000};
+function logTrust(userId:number,event:"created"|"accepted"|"rejected",reason?:string) {
+  if(process.env.NODE_ENV==="production")console.info("[trusted-device]",JSON.stringify({at:new Date().toISOString(),userId,event,...(reason?{reason}:{})}));
+}
 function cookie(req:Request,name:string) {
   const raw=(req.headers.cookie || "").split(";").map(x=>x.trim()).find(x=>x.startsWith(name+"="))?.slice(name.length+1);
   try{return raw?decodeURIComponent(raw):null;}catch{return null;}
@@ -29,6 +32,7 @@ export class TrustedDeviceStore {
       await db.query("DELETE FROM srougi_trusted_devices WHERE expiresAt<NOW(3) LIMIT 1000");
       await db.query("INSERT INTO srougi_trusted_devices(id,userId,tokenHash,accountHash,agentHash,expiresAt) VALUES(?,?,?,?,?,DATE_ADD(NOW(3),INTERVAL 30 DAY))",[id,user.id,fingerprint("trusted:"+secret),accountFingerprint(user),agentHash(req)]);
       await db.commit();
+      logTrust(user.id,"created");
       return {token:id+"."+secret,id};
     }catch(error){await db.rollback();throw error;}finally{db.release();}
   }
@@ -44,9 +48,20 @@ export class TrustedDeviceStore {
   }
   async fromCookie(user:NetworkUser,req:Request) {
     const value=cookie(req,TRUST_COOKIE);
-    if(!value || !/^[a-f0-9]{64}\.[a-f0-9]{64}$/.test(value))return null;
+    if(!value || !/^[a-f0-9]{64}\.[a-f0-9]{64}$/.test(value)){
+      logTrust(user.id,"rejected",value?"malformed_cookie":"missing_cookie");return null;
+    }
     const [id,secret]=value.split(".");
-    return await this.valid(user,req,id,secret)?id:null;
+    if(await this.valid(user,req,id,secret)){logTrust(user.id,"accepted");return id;}
+    // Only investigate rejected logins. Never log the cookie, token, hashes or user agent.
+    const db=await this.pool.getConnection();
+    try{
+      const [rows]=await db.query<RowDataPacket[]>("SELECT userId,tokenHash,accountHash,agentHash,revoked,expiresAt>NOW(3) AS alive FROM srougi_trusted_devices WHERE id=? LIMIT 1",[id]);
+      const row=rows[0];
+      const reason=!row?"missing_record":Number(row.userId)!==user.id?"different_account":row.revoked?"revoked":!row.alive?"expired":row.accountHash!==accountFingerprint(user)?"account_changed":row.agentHash!==agentHash(req)?"user_agent_changed":row.tokenHash!==fingerprint("trusted:"+secret)?"token_mismatch":"unknown";
+      logTrust(user.id,"rejected",reason);
+      return null;
+    }finally{db.release();}
   }
   async revoke(userId:number) {
     const db=await this.pool.getConnection();
