@@ -7,6 +7,7 @@ import { TRPCError } from "@trpc/server";
 import type { UpdateUserInput } from "../shared/userManagement";
 import { eq, like, or, and, sql, asc } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/mysql2";
+import { createPool } from "mysql2";
 import { InsertUser, users, patients, skinColors, maritalStatuses, genders, phoneBook, InsertPatient, InsertPhoneBookEntry } from "../drizzle/schema";
 import { cpfChanged } from "../shared/patientImport";
 import { ENV } from './_core/env';
@@ -17,7 +18,12 @@ let _db: ReturnType<typeof drizzle> | null = null;
 export async function getDb() {
   if (!_db && process.env.DATABASE_URL) {
     try {
-      _db = drizzle(process.env.DATABASE_URL);
+      const url = new URL(process.env.DATABASE_URL);
+      // TiDB Cloud Starter requires verified TLS for public MySQL connections.
+      // Keep the existing Aiven connection path unchanged until cutover.
+      _db = url.hostname.endsWith(".tidbcloud.com")
+        ? drizzle({ client: createPool({ uri: process.env.DATABASE_URL, ssl: { minVersion: "TLSv1.2", rejectUnauthorized: true } }) })
+        : drizzle(process.env.DATABASE_URL);
     } catch (error) {
       console.warn("[Database] Failed to connect:", error);
       _db = null;
