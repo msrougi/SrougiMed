@@ -1,0 +1,123 @@
+// Copy the live MySQL schema and rows to an EMPTY TiDB database. Never changes
+// the source or Render configuration. Run again against a fresh empty target
+// during the maintenance window after writes have stopped.
+import { createHash } from 'node:crypto';
+import { pathToFileURL } from 'node:url';
+import { connectionConfig as aivenConfig } from './inspect-aiven.mjs';
+
+const quote = name => '`' + name.replaceAll('`', '``') + '`';
+const generatedCpf = /NULLIF\(\s*TRIM\(\s*`cpf`\s*\)\s*,\s*''\s*\)/gi;
+export function tidbCreateTable(ddl) {
+  if (/\b(TRIGGER|PROCEDURE|FUNCTION|EVENT)\b/i.test(ddl)) throw Error('UNSUPPORTED_SCHEMA_OBJECT');
+  // TiDB supports generated columns but not NULLIF inside their expression.
+  const result = ddl.replace(generatedCpf, "CASE WHEN TRIM(`cpf`) = '' THEN NULL ELSE TRIM(`cpf`) END");
+  if (/\bGENERATED ALWAYS\b/i.test(result) && /\bNULLIF\s*\(/i.test(result)) throw Error('UNSUPPORTED_GENERATED_EXPRESSION');
+  return result;
+}
+export function tidbConfig(uri) {
+  if (!uri) throw Error('TARGET_DATABASE_URL_MISSING');
+  const u = new URL(uri);
+  if (u.protocol !== 'mysql:' || !u.hostname.endsWith('.tidbcloud.com') || !u.username || !u.password || u.pathname.length < 2) {
+    throw Error('UNEXPECTED_TIDB_TARGET');
+  }
+  return { host: u.hostname, port: Number(u.port || 4000), user: decodeURIComponent(u.username),
+    password: decodeURIComponent(u.password), database: decodeURIComponent(u.pathname.slice(1)),
+    ssl: { minVersion: 'TLSv1.2', rejectUnauthorized: true }, connectTimeout: 15000,
+    dateStrings: true, supportBigNumbers: true, bigNumberStrings: true, multipleStatements: false };
+}
+function digestRows(rows, hash) {
+  for (const row of rows) {
+    hash.update('R;');
+    for (const value of Object.values(row)) {
+      if (value === null) { hash.update('N;'); continue; }
+      const bytes = Buffer.isBuffer(value) ? value : Buffer.from(String(value));
+      hash.update(`${Buffer.isBuffer(value) ? 'B' : 'S'}${bytes.length}:`);
+      hash.update(bytes);
+      hash.update(';');
+    }
+  }
+}
+const query = async (db, sql, params = []) => (await db.query({ sql, timeout: 120000 }, params))[0];
+async function tableInfo(db, name) {
+  const [columns, key] = await Promise.all([
+    query(db, `SELECT COLUMN_NAME name, EXTRA extra FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=? ORDER BY ORDINAL_POSITION`, [name]),
+    query(db, `SELECT COLUMN_NAME name FROM information_schema.KEY_COLUMN_USAGE WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=? AND CONSTRAINT_NAME='PRIMARY' ORDER BY ORDINAL_POSITION`, [name]),
+  ]);
+  if (!key.length) throw Error('TABLE_WITHOUT_PRIMARY_KEY');
+  const [create] = await query(db, `SHOW CREATE TABLE ${quote(name)}`);
+  return { name, columns, key: key.map(c => c.name), ddl: tidbCreateTable(create['Create Table']) };
+}
+async function* pages(db, table, size = 100) {
+  const order = table.key.map(quote).join(',');
+  for (let offset = 0;; offset += size) {
+    const rows = await query(db, `SELECT * FROM ${quote(table.name)} ORDER BY ${order} LIMIT ? OFFSET ?`, [size, offset]);
+    if (!rows.length) return;
+    yield rows;
+  }
+}
+async function fingerprint(db, table) {
+  const hash = createHash('sha256'); let count = 0;
+  for await (const rows of pages(db, table)) { digestRows(rows, hash); count += rows.length; }
+  return { count, sha256: hash.digest('hex') };
+}
+export async function migrate(source, target, { copy = false, emit = () => {} } = {}) {
+  const sourceName = (await query(source, 'SELECT DATABASE() AS name'))[0].name;
+  const targetName = (await query(target, 'SELECT DATABASE() AS name'))[0].name;
+  if (!sourceName || !targetName) throw Error('DATABASE_NOT_SELECTED');
+  const [sourceTables, targetTables, otherObjects, foreignKeys, triggers, routines, events] = await Promise.all([
+    query(source, "SELECT TABLE_NAME name FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_TYPE='BASE TABLE' ORDER BY TABLE_NAME"),
+    query(target, "SELECT TABLE_NAME name FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_TYPE='BASE TABLE'"),
+    query(source, "SELECT TABLE_NAME name FROM information_schema.VIEWS WHERE TABLE_SCHEMA=DATABASE()"),
+    query(source, "SELECT TABLE_NAME name FROM information_schema.KEY_COLUMN_USAGE WHERE TABLE_SCHEMA=DATABASE() AND REFERENCED_TABLE_NAME IS NOT NULL LIMIT 1"),
+    query(source, "SELECT TRIGGER_NAME name FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA=DATABASE() LIMIT 1"),
+    query(source, "SELECT ROUTINE_NAME name FROM information_schema.ROUTINES WHERE ROUTINE_SCHEMA=DATABASE() LIMIT 1"),
+    query(source, "SELECT EVENT_NAME name FROM information_schema.EVENTS WHERE EVENT_SCHEMA=DATABASE() LIMIT 1"),
+  ]);
+  if (!sourceTables.length || targetTables.length) throw Error('SOURCE_EMPTY_OR_TARGET_NOT_EMPTY');
+  if (otherObjects.length || foreignKeys.length || triggers.length || routines.length || events.length) throw Error('SCHEMA_OBJECTS_REQUIRE_REVIEW');
+  const tables = [];
+  for (const { name } of sourceTables) tables.push(await tableInfo(source, name));
+  emit('preflight', { tables: tables.map(t => t.name), mode: copy ? 'copy' : 'inspect' });
+  if (!copy) return;
+  await query(source, 'SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');
+  await query(source, 'START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY');
+  try {
+    for (const table of tables) {
+      await query(target, table.ddl);
+      const fields = table.columns.filter(c => !/GENERATED/i.test(c.extra)).map(c => c.name);
+      let copied = 0;
+      for await (const rows of pages(source, table)) {
+        const placeholders = rows.map(() => `(${fields.map(() => '?').join(',')})`).join(',');
+        await query(target, `INSERT INTO ${quote(table.name)} (${fields.map(quote).join(',')}) VALUES ${placeholders}`,
+          rows.flatMap(row => fields.map(field => row[field])));
+        copied += rows.length;
+      }
+      const from = await fingerprint(source, table);
+      const to = await fingerprint(target, table);
+      if (from.count !== copied || to.count !== copied || from.sha256 !== to.sha256) throw Error(`VERIFY_FAILED_${table.name}`);
+      // TiDB caches generated IDs. Clear the cache after explicit legacy IDs
+      // so the application's next implicit insert cannot reuse an imported ID.
+      if (table.columns.some(c => /auto_increment/i.test(c.extra))) {
+        await query(target, `ALTER TABLE ${quote(table.name)} AUTO_INCREMENT = 0`);
+      }
+      emit('verified', { table: table.name, rows: copied, sha256: to.sha256 });
+    }
+  } finally { await query(source, 'ROLLBACK'); }
+}
+async function main() {
+  const copy = process.argv.includes('--copy');
+  if (process.argv.some(arg => arg.startsWith('--') && arg !== '--copy')) throw Error('UNKNOWN_OPTION');
+  const mysql = (await import('mysql2/promise')).default;
+  let source, target;
+  try {
+    source = await mysql.createConnection({ ...aivenConfig(process.env.SOURCE_DATABASE_URL), dateStrings: true,
+      supportBigNumbers: true, bigNumberStrings: true });
+    target = await mysql.createConnection(tidbConfig(process.env.TARGET_DATABASE_URL));
+    await migrate(source, target, { copy, emit: (kind, details) => console.log('[migration]', kind, JSON.stringify(details)) });
+  } catch (error) {
+    // Never log SQL errors: drivers can put patient data or credentials in them.
+    console.error('[migration] failed', /^\w+$/.test(error.message) ? error.message : 'DATABASE_OPERATION_FAILED');
+    process.exitCode = 1;
+  } finally { if (target) await target.end(); if (source) await source.end(); }
+}
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) await main();
