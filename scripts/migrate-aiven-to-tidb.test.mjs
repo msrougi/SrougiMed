@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { tidbCreateTable, tidbConfig, normalizeMysqlIdentifiers, copiedColumnNames } from './migrate-aiven-to-tidb.mjs';
+import { tidbCreateTable, tidbConfig, normalizeMysqlIdentifiers, copiedColumnNames, safePartialReset } from './migrate-aiven-to-tidb.mjs';
 
 test('preserves the unique-CPF generated column while removing its unsupported NULLIF', () => {
   const source = "CREATE TABLE `patients` (`id` int NOT NULL, `cpf` varchar(100), `cpfForNewPatients` varchar(100) GENERATED ALWAYS AS (case when (`legacyImported` = 0) then nullif(trim(`cpf`),'') else NULL end) STORED, UNIQUE KEY `patients_new_cpf_unique` (`cpfForNewPatients`)) ENGINE=InnoDB";
@@ -31,6 +31,14 @@ test('copies explicit timestamps despite DEFAULT_GENERATED, but skips computed c
     { name: 'updatedAt', extra: 'DEFAULT_GENERATED on update CURRENT_TIMESTAMP' },
     { name: 'cpfForNewPatients', extra: 'STORED GENERATED' },
   ]), ['id', 'createdAt', 'updatedAt']);
+});
+
+test('allows resetting only the known four-row partial copy', () => {
+  const backup = { name: '__srougi_patients_before_1792361828403' };
+  assert.equal(safePartialReset('defaultdb', 'srougimed', [backup], [backup], 4), true);
+  assert.equal(safePartialReset('defaultdb', 'srougimed', [backup], [backup], 5), false);
+  assert.equal(safePartialReset('defaultdb', 'srougimed', [backup], [backup, { name: 'patients' }], 4), false);
+  assert.equal(safePartialReset('defaultdb', 'other', [backup], [backup], 4), false);
 });
 
 test('rejects unverified target hosts and requires verified TLS', () => {

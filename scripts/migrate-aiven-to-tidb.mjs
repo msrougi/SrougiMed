@@ -10,6 +10,11 @@ const quote = name => '`' + name.replaceAll('`', '``') + '`';
 // string literal, depending on the source server and column collation.
 const generatedCpf = /NULLIF\(\s*TRIM\(\s*`cpf`\s*\)\s*,\s*(?:_[a-zA-Z0-9]+\s*)?''\s*\)/gi;
 export const copiedColumnNames = columns => columns.filter(c => !/\b(?:VIRTUAL|STORED) GENERATED\b/i.test(c.extra || '')).map(c => c.name);
+const partialBackupTable = '__srougi_patients_before_1792361828403';
+export const safePartialReset = (sourceName, targetName, sourceTables, targetTables, rows) =>
+  sourceName === 'defaultdb' && targetName === 'srougimed' &&
+  sourceTables.some(t => t.name === partialBackupTable) &&
+  targetTables.length === 1 && targetTables[0].name === partialBackupTable && rows === 4;
 export function normalizeMysqlIdentifiers(ddl) {
   let result = '';
   for (let i = 0; i < ddl.length; i++) {
@@ -110,7 +115,7 @@ async function temporalOffsets(source, target, table, fields) {
     return Number.isFinite(from) && Number.isFinite(to) ? (to - from) / 1000 : null;
   }))]]));
 }
-export async function migrate(source, target, { copy = false, diagnose = false, emit = () => {} } = {}) {
+export async function migrate(source, target, { copy = false, diagnose = false, resetPartial = false, emit = () => {} } = {}) {
   // Aiven may enable ANSI_QUOTES. SHOW CREATE TABLE then emits double-quoted
   // identifiers, which TiDB's MySQL parser rejects. This changes only this
   // source connection's read session, never the service-wide SQL mode.
@@ -127,6 +132,14 @@ export async function migrate(source, target, { copy = false, diagnose = false, 
     query(source, "SELECT ROUTINE_NAME name FROM information_schema.ROUTINES WHERE ROUTINE_SCHEMA=DATABASE() LIMIT 1"),
     query(source, "SELECT EVENT_NAME name FROM information_schema.EVENTS WHERE EVENT_SCHEMA=DATABASE() LIMIT 1"),
   ]);
+  if (resetPartial) {
+    const rows = Number((await query(target, `SELECT COUNT(*) total FROM ${quote(partialBackupTable)}`))[0].total);
+    if (!safePartialReset(sourceName, targetName, sourceTables, targetTables, rows)) throw Error('PARTIAL_RESET_GUARD_FAILED');
+    emit('reset_partial', { table: partialBackupTable, rows });
+    await query(target, `DROP TABLE ${quote(partialBackupTable)}`);
+    emit('reset_done', { table: partialBackupTable });
+    return;
+  }
   if (!sourceTables.length || (targetTables.length && !diagnose)) throw Error('SOURCE_EMPTY_OR_TARGET_NOT_EMPTY');
   if (otherObjects.length || foreignKeys.length || triggers.length || routines.length || events.length) throw Error('SCHEMA_OBJECTS_REQUIRE_REVIEW');
   const tables = [];
@@ -184,14 +197,16 @@ export async function migrate(source, target, { copy = false, diagnose = false, 
 async function main() {
   const copy = process.argv.includes('--copy');
   const diagnose = process.argv.includes('--diagnose');
-  if ((copy && diagnose) || process.argv.some(arg => arg.startsWith('--') && !['--copy', '--diagnose'].includes(arg))) throw Error('UNKNOWN_OPTION');
+  const resetPartial = process.argv.includes('--reset-partial');
+  if ([copy, diagnose, resetPartial].filter(Boolean).length > 1 ||
+    process.argv.some(arg => arg.startsWith('--') && !['--copy', '--diagnose', '--reset-partial'].includes(arg))) throw Error('UNKNOWN_OPTION');
   const mysql = (await import('mysql2/promise')).default;
   let source, target;
   try {
     source = await mysql.createConnection({ ...aivenConfig(process.env.SOURCE_DATABASE_URL), dateStrings: true,
       supportBigNumbers: true, bigNumberStrings: true });
     target = await mysql.createConnection(tidbConfig(process.env.TARGET_DATABASE_URL));
-    await migrate(source, target, { copy, diagnose, emit: (kind, details) => console.log('[migration]', kind, JSON.stringify(details)) });
+    await migrate(source, target, { copy, diagnose, resetPartial, emit: (kind, details) => console.log('[migration]', kind, JSON.stringify(details)) });
   } catch (error) {
     // Never log SQL errors: drivers can put patient data or credentials in them.
     const code = typeof error.code === 'string' && /^[A-Z0-9_]+$/.test(error.code) ? error.code : null;
