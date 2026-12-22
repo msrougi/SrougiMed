@@ -21,6 +21,7 @@ concurrency:
 jobs:
   migrate:
     runs-on: ubuntu-latest
+    environment: tidb-migration
     timeout-minutes: 180
     steps:
       - uses: actions/checkout@v4
