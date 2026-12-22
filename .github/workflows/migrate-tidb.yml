@@ -1,0 +1,44 @@
+name: Migrate Aiven MySQL to TiDB
+
+on:
+  workflow_dispatch:
+    inputs:
+      phase:
+        description: Inspect the schema or copy into an empty TiDB database
+        required: true
+        type: choice
+        options:
+          - inspect
+          - copy
+
+permissions:
+  contents: read
+
+concurrency:
+  group: srougimed-tidb-migration
+  cancel-in-progress: false
+
+jobs:
+  migrate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Inspect both databases
+        if: inputs.phase == 'inspect'
+        env:
+          SOURCE_DATABASE_URL: ${{ secrets.SROUGI_AIVEN_MIGRATION_URL }}
+          TARGET_DATABASE_URL: ${{ secrets.SROUGI_TIDB_MIGRATION_URL }}
+        run: node scripts/migrate-aiven-to-tidb.mjs
+      - name: Copy and verify every table
+        if: inputs.phase == 'copy'
+        env:
+          SOURCE_DATABASE_URL: ${{ secrets.SROUGI_AIVEN_MIGRATION_URL }}
+          TARGET_DATABASE_URL: ${{ secrets.SROUGI_TIDB_MIGRATION_URL }}
+        run: node scripts/migrate-aiven-to-tidb.mjs --copy
