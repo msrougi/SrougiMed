@@ -86,7 +86,15 @@ async function fingerprint(db, table) {
   for await (const rows of pages(db, table)) { digestRows(rows, hash); count += rows.length; }
   return { count, sha256: hash.digest('hex') };
 }
-export async function migrate(source, target, { copy = false, emit = () => {} } = {}) {
+async function columnFingerprints(db, table) {
+  const fields = table.columns.map(c => c.name);
+  const hashes = Object.fromEntries(fields.map(field => [field, createHash('sha256')]));
+  for await (const rows of pages(db, table)) {
+    for (const row of rows) for (const field of fields) digestRows([{ [field]: row[field] }], hashes[field]);
+  }
+  return Object.fromEntries(fields.map(field => [field, hashes[field].digest('hex')]));
+}
+export async function migrate(source, target, { copy = false, diagnose = false, emit = () => {} } = {}) {
   // Aiven may enable ANSI_QUOTES. SHOW CREATE TABLE then emits double-quoted
   // identifiers, which TiDB's MySQL parser rejects. This changes only this
   // source connection's read session, never the service-wide SQL mode.
@@ -103,10 +111,22 @@ export async function migrate(source, target, { copy = false, emit = () => {} } 
     query(source, "SELECT ROUTINE_NAME name FROM information_schema.ROUTINES WHERE ROUTINE_SCHEMA=DATABASE() LIMIT 1"),
     query(source, "SELECT EVENT_NAME name FROM information_schema.EVENTS WHERE EVENT_SCHEMA=DATABASE() LIMIT 1"),
   ]);
-  if (!sourceTables.length || targetTables.length) throw Error('SOURCE_EMPTY_OR_TARGET_NOT_EMPTY');
+  if (!sourceTables.length || (targetTables.length && !diagnose)) throw Error('SOURCE_EMPTY_OR_TARGET_NOT_EMPTY');
   if (otherObjects.length || foreignKeys.length || triggers.length || routines.length || events.length) throw Error('SCHEMA_OBJECTS_REQUIRE_REVIEW');
   const tables = [];
   for (const { name } of sourceTables) tables.push(await tableInfo(source, name));
+  if (diagnose) {
+    const table = tables.find(t => targetTables.some(targetTable => targetTable.name === t.name));
+    if (!table) throw Error('NO_COMMON_TABLE_TO_DIAGNOSE');
+    const [from, to, fromColumns, toColumns] = await Promise.all([
+      fingerprint(source, table), fingerprint(target, table),
+      columnFingerprints(source, table), columnFingerprints(target, table),
+    ]);
+    emit('diagnose', { table: table.name, sourceRows: from.count, targetRows: to.count,
+      sourceHash: from.sha256, targetHash: to.sha256,
+      differentColumns: Object.keys(fromColumns).filter(field => fromColumns[field] !== toColumns[field]) });
+    return;
+  }
   emit('preflight', { tables: tables.map(t => t.name), mode: copy ? 'copy' : 'inspect' });
   if (!copy) return;
   emit('snapshot_start', {});
@@ -138,14 +158,15 @@ export async function migrate(source, target, { copy = false, emit = () => {} } 
 }
 async function main() {
   const copy = process.argv.includes('--copy');
-  if (process.argv.some(arg => arg.startsWith('--') && arg !== '--copy')) throw Error('UNKNOWN_OPTION');
+  const diagnose = process.argv.includes('--diagnose');
+  if ((copy && diagnose) || process.argv.some(arg => arg.startsWith('--') && !['--copy', '--diagnose'].includes(arg))) throw Error('UNKNOWN_OPTION');
   const mysql = (await import('mysql2/promise')).default;
   let source, target;
   try {
     source = await mysql.createConnection({ ...aivenConfig(process.env.SOURCE_DATABASE_URL), dateStrings: true,
       supportBigNumbers: true, bigNumberStrings: true });
     target = await mysql.createConnection(tidbConfig(process.env.TARGET_DATABASE_URL));
-    await migrate(source, target, { copy, emit: (kind, details) => console.log('[migration]', kind, JSON.stringify(details)) });
+    await migrate(source, target, { copy, diagnose, emit: (kind, details) => console.log('[migration]', kind, JSON.stringify(details)) });
   } catch (error) {
     // Never log SQL errors: drivers can put patient data or credentials in them.
     const code = typeof error.code === 'string' && /^[A-Z0-9_]+$/.test(error.code) ? error.code : null;
