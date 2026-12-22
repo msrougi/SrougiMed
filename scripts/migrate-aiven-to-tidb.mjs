@@ -9,10 +9,34 @@ const quote = name => '`' + name.replaceAll('`', '``') + '`';
 // SHOW CREATE TABLE may include a character-set introducer before the empty
 // string literal, depending on the source server and column collation.
 const generatedCpf = /NULLIF\(\s*TRIM\(\s*`cpf`\s*\)\s*,\s*(?:_[a-zA-Z0-9]+\s*)?''\s*\)/gi;
+export function normalizeMysqlIdentifiers(ddl) {
+  let result = '';
+  for (let i = 0; i < ddl.length; i++) {
+    if (ddl[i] === "'") {
+      result += ddl[i];
+      for (i++; i < ddl.length; i++) {
+        result += ddl[i];
+        if (ddl[i] === '\\' && i + 1 < ddl.length) result += ddl[++i];
+        else if (ddl[i] === "'" && ddl[i + 1] === "'") result += ddl[++i];
+        else if (ddl[i] === "'") break;
+      }
+    } else if (ddl[i] === '"') {
+      let identifier = '';
+      for (i++; i < ddl.length; i++) {
+        if (ddl[i] === '"' && ddl[i + 1] === '"') { identifier += '"'; i++; }
+        else if (ddl[i] === '"') break;
+        else identifier += ddl[i];
+      }
+      if (i === ddl.length) throw Error('UNTERMINATED_IDENTIFIER');
+      result += quote(identifier);
+    } else result += ddl[i];
+  }
+  return result;
+}
 export function tidbCreateTable(ddl) {
   if (/\b(TRIGGER|PROCEDURE|FUNCTION|EVENT)\b/i.test(ddl)) throw Error('UNSUPPORTED_SCHEMA_OBJECT');
   // TiDB supports generated columns but not NULLIF inside their expression.
-  const result = ddl.replace(generatedCpf, "CASE WHEN TRIM(`cpf`) = '' THEN NULL ELSE TRIM(`cpf`) END");
+  const result = normalizeMysqlIdentifiers(ddl).replace(generatedCpf, "CASE WHEN TRIM(`cpf`) = '' THEN NULL ELSE TRIM(`cpf`) END");
   if (/\bGENERATED ALWAYS\b/i.test(result) && /\bNULLIF\s*\(/i.test(result)) throw Error('UNSUPPORTED_GENERATED_EXPRESSION');
   return result;
 }

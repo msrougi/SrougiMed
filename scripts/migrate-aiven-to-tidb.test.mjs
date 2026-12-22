@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { tidbCreateTable, tidbConfig } from './migrate-aiven-to-tidb.mjs';
+import { tidbCreateTable, tidbConfig, normalizeMysqlIdentifiers } from './migrate-aiven-to-tidb.mjs';
 
 test('preserves the unique-CPF generated column while removing its unsupported NULLIF', () => {
   const source = "CREATE TABLE `patients` (`id` int NOT NULL, `cpf` varchar(100), `cpfForNewPatients` varchar(100) GENERATED ALWAYS AS (case when (`legacyImported` = 0) then nullif(trim(`cpf`),'') else NULL end) STORED, UNIQUE KEY `patients_new_cpf_unique` (`cpfForNewPatients`)) ENGINE=InnoDB";
@@ -14,6 +14,14 @@ test('preserves the unique-CPF generated column while removing its unsupported N
 test('accepts MySQL SHOW CREATE TABLE charset introducer on empty CPF', () => {
   const source = "CREATE TABLE `patients` (`cpfForNewPatients` varchar(100) GENERATED ALWAYS AS (case when (`legacyImported` = 0) then nullif(trim(`cpf`),_utf8mb4'') else NULL end) STORED) ENGINE=InnoDB";
   assert.doesNotMatch(tidbCreateTable(source), /nullif\s*\(/i);
+});
+
+test('converts ANSI quoted identifiers while preserving quoted literal values', () => {
+  const ddl = `CREATE TABLE "patients" ("id" int, "name" varchar(100) DEFAULT 'He said "hello"', "cpfForNewPatients" varchar(100) GENERATED ALWAYS AS (nullif(trim("cpf"),_utf8mb4'')) STORED)`;
+  const result = tidbCreateTable(ddl);
+  assert.match(result, /^CREATE TABLE `patients` \(`id` int, `name` varchar\(100\) DEFAULT 'He said "hello"'/);
+  assert.doesNotMatch(result, /nullif\s*\(/i);
+  assert.equal(normalizeMysqlIdentifiers('"back`tick"'), '`back``tick`');
 });
 
 test('rejects unverified target hosts and requires verified TLS', () => {
