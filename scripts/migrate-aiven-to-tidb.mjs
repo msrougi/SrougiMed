@@ -9,6 +9,7 @@ const quote = name => '`' + name.replaceAll('`', '``') + '`';
 // SHOW CREATE TABLE may include a character-set introducer before the empty
 // string literal, depending on the source server and column collation.
 const generatedCpf = /NULLIF\(\s*TRIM\(\s*`cpf`\s*\)\s*,\s*(?:_[a-zA-Z0-9]+\s*)?''\s*\)/gi;
+export const copiedColumnNames = columns => columns.filter(c => !/\b(?:VIRTUAL|STORED) GENERATED\b/i.test(c.extra || '')).map(c => c.name);
 export function normalizeMysqlIdentifiers(ddl) {
   let result = '';
   for (let i = 0; i < ddl.length; i++) {
@@ -160,7 +161,7 @@ export async function migrate(source, target, { copy = false, diagnose = false, 
     for (const table of tables) {
       emit('creating', { table: table.name });
       await query(target, table.ddl);
-      const fields = table.columns.filter(c => !/GENERATED/i.test(c.extra)).map(c => c.name);
+      const fields = copiedColumnNames(table.columns);
       let copied = 0;
       for await (const rows of pages(source, table)) {
         const placeholders = rows.map(() => `(${fields.map(() => '?').join(',')})`).join(',');
