@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { tidbCreateTable, tidbConfig, normalizeMysqlIdentifiers } from './migrate-aiven-to-tidb.mjs';
+import { tidbCreateTable, tidbConfig, normalizeMysqlIdentifiers, copiedColumnNames } from './migrate-aiven-to-tidb.mjs';
 
 test('preserves the unique-CPF generated column while removing its unsupported NULLIF', () => {
   const source = "CREATE TABLE `patients` (`id` int NOT NULL, `cpf` varchar(100), `cpfForNewPatients` varchar(100) GENERATED ALWAYS AS (case when (`legacyImported` = 0) then nullif(trim(`cpf`),'') else NULL end) STORED, UNIQUE KEY `patients_new_cpf_unique` (`cpfForNewPatients`)) ENGINE=InnoDB";
@@ -22,6 +22,15 @@ test('converts ANSI quoted identifiers while preserving quoted literal values', 
   assert.match(result, /^CREATE TABLE `patients` \(`id` int, `name` varchar\(100\) DEFAULT 'He said "hello"'/);
   assert.doesNotMatch(result, /nullif\s*\(/i);
   assert.equal(normalizeMysqlIdentifiers('"back`tick"'), '`back``tick`');
+});
+
+test('copies explicit timestamps despite DEFAULT_GENERATED, but skips computed columns', () => {
+  assert.deepEqual(copiedColumnNames([
+    { name: 'id', extra: 'auto_increment' },
+    { name: 'createdAt', extra: 'DEFAULT_GENERATED' },
+    { name: 'updatedAt', extra: 'DEFAULT_GENERATED on update CURRENT_TIMESTAMP' },
+    { name: 'cpfForNewPatients', extra: 'STORED GENERATED' },
+  ]), ['id', 'createdAt', 'updatedAt']);
 });
 
 test('rejects unverified target hosts and requires verified TLS', () => {
