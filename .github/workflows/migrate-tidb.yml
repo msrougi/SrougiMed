@@ -4,11 +4,12 @@ on:
   workflow_dispatch:
     inputs:
       phase:
-        description: Inspect the schema or copy into an empty TiDB database
+        description: Inspect, diagnose a partial copy, or copy into an empty TiDB database
         required: true
         type: choice
         options:
           - inspect
+          - diagnose
           - copy
 
 permissions:
@@ -43,3 +44,9 @@ jobs:
           SOURCE_DATABASE_URL: ${{ secrets.SROUGI_AIVEN_MIGRATION_URL }}
           TARGET_DATABASE_URL: ${{ secrets.SROUGI_TIDB_MIGRATION_URL }}
         run: node scripts/migrate-aiven-to-tidb.mjs --copy
+      - name: Diagnose the first partial table using hashes only
+        if: inputs.phase == 'diagnose'
+        env:
+          SOURCE_DATABASE_URL: ${{ secrets.SROUGI_AIVEN_MIGRATION_URL }}
+          TARGET_DATABASE_URL: ${{ secrets.SROUGI_TIDB_MIGRATION_URL }}
+        run: node scripts/migrate-aiven-to-tidb.mjs --diagnose
