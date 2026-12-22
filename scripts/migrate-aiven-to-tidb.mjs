@@ -122,8 +122,12 @@ async function main() {
     // Never log SQL errors: drivers can put patient data or credentials in them.
     const code = typeof error.code === 'string' && /^[A-Z0-9_]+$/.test(error.code) ? error.code : null;
     const state = typeof error.sqlState === 'string' && /^[A-Z0-9]{5}$/.test(error.sqlState) ? error.sqlState : null;
+    // Only DDL parser diagnostics are safe to expose: no row values or connection
+    // strings are involved in CREATE TABLE. Never print the full statement.
+    const syntax = code === 'ER_PARSE_ERROR' && /^CREATE TABLE\b/i.test(error.sql || '')
+      ? String(error.sqlMessage || '').slice(0, 350) : null;
     console.error('[migration] failed', /^\w+$/.test(error.message) ? error.message : 'DATABASE_OPERATION_FAILED',
-      JSON.stringify({ code, state }));
+      JSON.stringify({ code, state, syntax }));
     process.exitCode = 1;
   } finally { if (target) await target.end(); if (source) await source.end(); }
 }
