@@ -63,6 +63,10 @@ async function fingerprint(db, table) {
   return { count, sha256: hash.digest('hex') };
 }
 export async function migrate(source, target, { copy = false, emit = () => {} } = {}) {
+  // Aiven may enable ANSI_QUOTES. SHOW CREATE TABLE then emits double-quoted
+  // identifiers, which TiDB's MySQL parser rejects. This changes only this
+  // source connection's read session, never the service-wide SQL mode.
+  await query(source, "SET SESSION sql_mode = REPLACE(REPLACE(REPLACE(@@SESSION.sql_mode, 'ANSI_QUOTES,', ''), ',ANSI_QUOTES', ''), 'ANSI_QUOTES', '')");
   const sourceName = (await query(source, 'SELECT DATABASE() AS name'))[0].name;
   const targetName = (await query(target, 'SELECT DATABASE() AS name'))[0].name;
   if (!sourceName || !targetName) throw Error('DATABASE_NOT_SELECTED');
