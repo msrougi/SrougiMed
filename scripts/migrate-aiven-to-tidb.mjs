@@ -81,10 +81,12 @@ export async function migrate(source, target, { copy = false, emit = () => {} } 
   for (const { name } of sourceTables) tables.push(await tableInfo(source, name));
   emit('preflight', { tables: tables.map(t => t.name), mode: copy ? 'copy' : 'inspect' });
   if (!copy) return;
+  emit('snapshot_start', {});
   await query(source, 'SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');
   await query(source, 'START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY');
   try {
     for (const table of tables) {
+      emit('creating', { table: table.name });
       await query(target, table.ddl);
       const fields = table.columns.filter(c => !/GENERATED/i.test(c.extra)).map(c => c.name);
       let copied = 0;
@@ -118,7 +120,10 @@ async function main() {
     await migrate(source, target, { copy, emit: (kind, details) => console.log('[migration]', kind, JSON.stringify(details)) });
   } catch (error) {
     // Never log SQL errors: drivers can put patient data or credentials in them.
-    console.error('[migration] failed', /^\w+$/.test(error.message) ? error.message : 'DATABASE_OPERATION_FAILED');
+    const code = typeof error.code === 'string' && /^[A-Z0-9_]+$/.test(error.code) ? error.code : null;
+    const state = typeof error.sqlState === 'string' && /^[A-Z0-9]{5}$/.test(error.sqlState) ? error.sqlState : null;
+    console.error('[migration] failed', /^\w+$/.test(error.message) ? error.message : 'DATABASE_OPERATION_FAILED',
+      JSON.stringify({ code, state }));
     process.exitCode = 1;
   } finally { if (target) await target.end(); if (source) await source.end(); }
 }
