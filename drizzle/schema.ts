@@ -75,7 +75,7 @@ export const patients = mysqlTable("patients", {
   legacyImported: boolean("legacyImported").notNull().default(false),
   // Legacy CPFs can repeat; new registrations retain a database uniqueness guard.
   cpfForNewPatients: varchar("cpfForNewPatients", { length: 100 }).generatedAlwaysAs(
-    sql`CASE WHEN \`legacyImported\` = 0 THEN NULLIF(TRIM(\`cpf\`), '') ELSE NULL END`,
+    sql`CASE WHEN \`legacyImported\` = 0 AND TRIM(\`cpf\`) <> '' THEN TRIM(\`cpf\`) ELSE NULL END`,
     { mode: "stored" },
   ),
   birthDate: varchar("birthDate", { length: 10 }),
