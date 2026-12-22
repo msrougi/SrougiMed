@@ -10,6 +10,7 @@ on:
         options:
           - inspect
           - diagnose
+          - reset-partial
           - copy
 
 permissions:
@@ -50,3 +51,9 @@ jobs:
           SOURCE_DATABASE_URL: ${{ secrets.SROUGI_AIVEN_MIGRATION_URL }}
           TARGET_DATABASE_URL: ${{ secrets.SROUGI_TIDB_MIGRATION_URL }}
         run: node scripts/migrate-aiven-to-tidb.mjs --diagnose
+      - name: Remove only the guarded incomplete TiDB table
+        if: inputs.phase == 'reset-partial'
+        env:
+          SOURCE_DATABASE_URL: ${{ secrets.SROUGI_AIVEN_MIGRATION_URL }}
+          TARGET_DATABASE_URL: ${{ secrets.SROUGI_TIDB_MIGRATION_URL }}
+        run: node scripts/migrate-aiven-to-tidb.mjs --reset-partial
