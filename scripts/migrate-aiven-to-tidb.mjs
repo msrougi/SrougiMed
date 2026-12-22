@@ -94,6 +94,21 @@ async function columnFingerprints(db, table) {
   }
   return Object.fromEntries(fields.map(field => [field, hashes[field].digest('hex')]));
 }
+async function temporalShape(db, table, fields) {
+  const columns = await query(db, `SELECT COLUMN_NAME name, DATA_TYPE type, DATETIME_PRECISION precisionDigits FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=? AND COLUMN_NAME IN (${fields.map(() => '?').join(',')})`, [table.name, ...fields]);
+  const rows = await query(db, `SELECT ${fields.map(quote).join(',')} FROM ${quote(table.name)} ORDER BY ${table.key.map(quote).join(',')} LIMIT 10`);
+  return { columns, lengths: Object.fromEntries(fields.map(field => [field,
+    [...new Set(rows.map(row => row[field] === null ? 'null' : String(row[field]).length))].sort()])) };
+}
+async function temporalOffsets(source, target, table, fields) {
+  const sql = `SELECT ${fields.map(quote).join(',')} FROM ${quote(table.name)} ORDER BY ${table.key.map(quote).join(',')} LIMIT 10`;
+  const [fromRows, toRows] = await Promise.all([query(source, sql), query(target, sql)]);
+  return Object.fromEntries(fields.map(field => [field, [...new Set(fromRows.map((row, i) => {
+    const from = Date.parse(String(row[field]).replace(' ', 'T') + 'Z');
+    const to = Date.parse(String(toRows[i]?.[field]).replace(' ', 'T') + 'Z');
+    return Number.isFinite(from) && Number.isFinite(to) ? (to - from) / 1000 : null;
+  }))]]));
+}
 export async function migrate(source, target, { copy = false, diagnose = false, emit = () => {} } = {}) {
   // Aiven may enable ANSI_QUOTES. SHOW CREATE TABLE then emits double-quoted
   // identifiers, which TiDB's MySQL parser rejects. This changes only this
@@ -122,9 +137,18 @@ export async function migrate(source, target, { copy = false, diagnose = false, 
       fingerprint(source, table), fingerprint(target, table),
       columnFingerprints(source, table), columnFingerprints(target, table),
     ]);
+    const differentColumns = Object.keys(fromColumns).filter(field => fromColumns[field] !== toColumns[field]);
+    const temporalFields = differentColumns.filter(field => /^(createdAt|updatedAt)$/.test(field));
+    const temporal = temporalFields.length ? {
+      source: await temporalShape(source, table, temporalFields),
+      target: await temporalShape(target, table, temporalFields),
+      offsetsSeconds: await temporalOffsets(source, target, table, temporalFields),
+      sourceZone: (await query(source, 'SELECT @@session.time_zone zone'))[0].zone,
+      targetZone: (await query(target, 'SELECT @@session.time_zone zone'))[0].zone,
+    } : null;
     emit('diagnose', { table: table.name, sourceRows: from.count, targetRows: to.count,
       sourceHash: from.sha256, targetHash: to.sha256,
-      differentColumns: Object.keys(fromColumns).filter(field => fromColumns[field] !== toColumns[field]) });
+      differentColumns, temporal });
     return;
   }
   emit('preflight', { tables: tables.map(t => t.name), mode: copy ? 'copy' : 'inspect' });
