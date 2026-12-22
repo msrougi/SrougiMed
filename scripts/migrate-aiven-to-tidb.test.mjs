@@ -11,6 +11,11 @@ test('preserves the unique-CPF generated column while removing its unsupported N
   assert.match(output, /CASE WHEN TRIM\(`cpf`\) = '' THEN NULL ELSE TRIM\(`cpf`\) END/);
 });
 
+test('accepts MySQL SHOW CREATE TABLE charset introducer on empty CPF', () => {
+  const source = "CREATE TABLE `patients` (`cpfForNewPatients` varchar(100) GENERATED ALWAYS AS (case when (`legacyImported` = 0) then nullif(trim(`cpf`),_utf8mb4'') else NULL end) STORED) ENGINE=InnoDB";
+  assert.doesNotMatch(tidbCreateTable(source), /nullif\s*\(/i);
+});
+
 test('rejects unverified target hosts and requires verified TLS', () => {
   assert.throws(() => tidbConfig('mysql://user:pw@localhost:4000/db'), /UNEXPECTED_TIDB_TARGET/);
   const config = tidbConfig('mysql://user:pw@gateway01.us-east-1.prod.aws.tidbcloud.com:4000/db');

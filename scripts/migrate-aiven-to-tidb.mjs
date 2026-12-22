@@ -6,7 +6,9 @@ import { pathToFileURL } from 'node:url';
 import { connectionConfig as aivenConfig } from './inspect-aiven.mjs';
 
 const quote = name => '`' + name.replaceAll('`', '``') + '`';
-const generatedCpf = /NULLIF\(\s*TRIM\(\s*`cpf`\s*\)\s*,\s*''\s*\)/gi;
+// SHOW CREATE TABLE may include a character-set introducer before the empty
+// string literal, depending on the source server and column collation.
+const generatedCpf = /NULLIF\(\s*TRIM\(\s*`cpf`\s*\)\s*,\s*(?:_[a-zA-Z0-9]+\s*)?''\s*\)/gi;
 export function tidbCreateTable(ddl) {
   if (/\b(TRIGGER|PROCEDURE|FUNCTION|EVENT)\b/i.test(ddl)) throw Error('UNSUPPORTED_SCHEMA_OBJECT');
   // TiDB supports generated columns but not NULLIF inside their expression.
