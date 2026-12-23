@@ -1,5 +1,6 @@
-// Run only after Render is serving the verified TiDB copy, or after a failed
-// cutover has been reverted to Aiven while the application remains suspended.
+// Run only after Render is serving the verified TiDB copy. For a failed
+// cutover, return to Aiven only while the application is suspended AND after
+// proving that TiDB accepted no writes; otherwise reconcile or fix forward.
 import { pathToFileURL } from 'node:url';
 import mysql from 'mysql2/promise';
 import { tidbConfig } from './migrate-aiven-to-tidb.mjs';
