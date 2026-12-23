@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       phase:
-        description: Inspect, diagnose a partial copy, or copy into an empty TiDB database
+        description: Inspect, diagnose, or copy while holding the Aiven write lock
         required: true
         type: choice
         options:
@@ -40,12 +40,12 @@ jobs:
           SOURCE_DATABASE_URL: ${{ secrets.SROUGI_AIVEN_MIGRATION_URL }}
           TARGET_DATABASE_URL: ${{ secrets.SROUGI_TIDB_MIGRATION_URL }}
         run: node scripts/migrate-aiven-to-tidb.mjs
-      - name: Copy and verify every table
+      - name: Copy and verify while blocking all source writes
         if: inputs.phase == 'copy'
         env:
           SOURCE_DATABASE_URL: ${{ secrets.SROUGI_AIVEN_MIGRATION_URL }}
           TARGET_DATABASE_URL: ${{ secrets.SROUGI_TIDB_MIGRATION_URL }}
-        run: node scripts/migrate-aiven-to-tidb.mjs --copy
+        run: node scripts/copy-aiven-to-tidb-locked.mjs
       - name: Diagnose the first partial table using hashes only
         if: inputs.phase == 'diagnose'
         env:
