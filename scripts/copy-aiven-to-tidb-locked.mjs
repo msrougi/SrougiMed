@@ -7,13 +7,14 @@ import { pathToFileURL } from 'node:url';
 import mysql from 'mysql2/promise';
 import { connectionConfig as aivenConfig } from './inspect-aiven.mjs';
 import { migrate, tidbConfig } from './migrate-aiven-to-tidb.mjs';
+import { cutoverDatabase, cutoverUri } from './tidb-cutover-target.mjs';
 
 const controlTable = '__srougi_tidb_cutover_control';
 const log = (event, details = {}) => console.log('[locked-migration]', event, JSON.stringify(details));
 const query = async (db, sql, params = []) => (await db.query({ sql, timeout: 120000 }, params))[0];
 
 export function assertControlState(sourceName, targetName, sourceTables, targetTables) {
-  if (sourceName !== 'defaultdb' || targetName !== 'srougimed' || sourceTables.length !== 32 || targetTables.length) {
+  if (sourceName !== 'defaultdb' || targetName !== cutoverDatabase || sourceTables.length !== 32 || targetTables.length) {
     throw Error('LOCKED_COPY_PREFLIGHT_FAILED');
   }
 }
@@ -77,7 +78,7 @@ async function main() {
   try {
     source = await mysql.createConnection({ ...aivenConfig(process.env.SOURCE_DATABASE_URL), dateStrings: true,
       supportBigNumbers: true, bigNumberStrings: true });
-    target = await mysql.createConnection(tidbConfig(process.env.TARGET_DATABASE_URL));
+    target = await mysql.createConnection(tidbConfig(cutoverUri(process.env.TARGET_DATABASE_URL)));
     await copyWhileLocked(source, target);
   } catch (error) {
     // MySQL errors can contain credentials or patient data. Emit only stable

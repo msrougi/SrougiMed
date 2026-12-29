@@ -42,7 +42,10 @@ export function normalizeMysqlIdentifiers(ddl) {
 export function tidbCreateTable(ddl) {
   if (/\b(TRIGGER|PROCEDURE|FUNCTION|EVENT)\b/i.test(ddl)) throw Error('UNSUPPORTED_SCHEMA_OBJECT');
   // TiDB supports generated columns but not NULLIF inside their expression.
-  const result = normalizeMysqlIdentifiers(ddl).replace(generatedCpf, "CASE WHEN TRIM(`cpf`) = '' THEN NULL ELSE TRIM(`cpf`) END");
+  const result = normalizeMysqlIdentifiers(ddl)
+    .replace(/CHARACTER SET ascii COLLATE ascii_general_ci/gi, 'CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci')
+    .replace(generatedCpf, "CASE WHEN TRIM(`cpf`) = '' THEN NULL ELSE TRIM(`cpf`) END");
+  if (/\bascii_general_ci\b/i.test(result)) throw Error('UNSUPPORTED_ASCII_COLLATION');
   if (/\bGENERATED ALWAYS\b/i.test(result) && /\bNULLIF\s*\(/i.test(result)) throw Error('UNSUPPORTED_GENERATED_EXPRESSION');
   return result;
 }

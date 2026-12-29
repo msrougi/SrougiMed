@@ -2,13 +2,15 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { assertControlState, copyWhileLocked } from './copy-aiven-to-tidb-locked.mjs';
 import { requestLockRelease } from './release-aiven-write-lock.mjs';
+import { cutoverDatabase } from './tidb-cutover-target.mjs';
 
 test('preflight refuses a nonempty or unexpected target', () => {
   const sourceTables = Array.from({ length: 32 }, (_, i) => ({ name: `table_${i}` }));
-  assert.doesNotThrow(() => assertControlState('defaultdb', 'srougimed', sourceTables, []));
-  assert.throws(() => assertControlState('defaultdb', 'srougimed', sourceTables, [{ name: 'patients' }]));
-  assert.throws(() => assertControlState('other', 'srougimed', sourceTables, []));
-  assert.throws(() => assertControlState('defaultdb', 'srougimed', sourceTables.slice(1), []));
+  assert.doesNotThrow(() => assertControlState('defaultdb', cutoverDatabase, sourceTables, []));
+  assert.throws(() => assertControlState('defaultdb', cutoverDatabase, sourceTables, [{ name: 'patients' }]));
+  assert.throws(() => assertControlState('defaultdb', 'srougimed', sourceTables, []));
+  assert.throws(() => assertControlState('other', cutoverDatabase, sourceTables, []));
+  assert.throws(() => assertControlState('defaultdb', cutoverDatabase, sourceTables.slice(1), []));
 });
 
 test('global lock spans the complete copy and is released only after signal', async () => {
@@ -26,7 +28,7 @@ test('global lock spans the complete copy and is released only after signal', as
   const target = {
     query: async ({ sql }, params = []) => {
       calls.push(sql);
-      if (sql === 'SELECT DATABASE() AS name') return [[{ name: 'srougimed' }]];
+      if (sql === 'SELECT DATABASE() AS name') return [[{ name: cutoverDatabase }]];
       if (sql.includes('information_schema.TABLES')) return [[]];
       if (sql.startsWith('INSERT INTO `__srougi_tidb_cutover_control`')) { token = params[0]; return [[]]; }
       if (sql.startsWith('SELECT migration_token')) return [[{ token, releaseRequested: 1 }]];
@@ -57,7 +59,7 @@ test('verification failure releases the lock and never creates a control table',
   const target = {
     query: async ({ sql }) => {
       calls.push(sql);
-      if (sql === 'SELECT DATABASE() AS name') return [[{ name: 'srougimed' }]];
+      if (sql === 'SELECT DATABASE() AS name') return [[{ name: cutoverDatabase }]];
       return [[]];
     },
   };
@@ -69,7 +71,7 @@ test('verification failure releases the lock and never creates a control table',
 test('release requires the exact token and target database', async () => {
   const token = '0ee7d2bd-862d-4438-9fe3-9d4aa5f1fa73';
   const target = { query: async (sql, params) => {
-    if (sql === 'SELECT DATABASE() AS name') return [[{ name: 'srougimed' }]];
+    if (sql === 'SELECT DATABASE() AS name') return [[{ name: cutoverDatabase }]];
     assert.deepEqual(params, [token]);
     return [{ affectedRows: 1 }];
   } };
