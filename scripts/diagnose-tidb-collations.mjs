@@ -19,7 +19,7 @@ try {
     "SELECT TABLE_NAME name FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_TYPE='BASE TABLE' ORDER BY TABLE_NAME");
   const [create] = await source.query('SHOW CREATE TABLE `chatmed_attachments`');
   const ddl = create[0]['Create Table'];
-  const ddlCollations = [...new Set([...ddl.matchAll(/\\bCOLLATE(?:\\s*=\\s*|\\s+)([A-Za-z0-9_]+)/gi)].map(match => match[1]))].sort();
+  const ddlCollations = [...new Set((ddl.match(/COLLATE[ =]+[A-Za-z0-9_]+/gi) || []).map(entry => entry.split(/[ =]+/).at(-1)))].sort();
   console.log('[collation-diagnostic]', JSON.stringify({
     sourceColumnCollations: sourceCollations.map(row => row.name),
     sourceTableCollations: tableCollations.map(row => row.name),
