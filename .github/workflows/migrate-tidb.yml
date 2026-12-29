@@ -13,6 +13,7 @@ on:
           - reset-partial
           - copy
           - handoff-render
+          - diagnose-collations
 
 permissions:
   contents: read
@@ -63,3 +64,9 @@ jobs:
         env:
           TARGET_DATABASE_URL: ${{ secrets.SROUGI_TIDB_MIGRATION_URL }}
         run: node scripts/encrypt-tidb-uri-for-render.mjs
+      - name: Diagnose incompatible source collations without touching either database
+        if: inputs.phase == 'diagnose-collations'
+        env:
+          SOURCE_DATABASE_URL: ${{ secrets.SROUGI_AIVEN_MIGRATION_URL }}
+          TARGET_DATABASE_URL: ${{ secrets.SROUGI_TIDB_MIGRATION_URL }}
+        run: node scripts/diagnose-tidb-collations.mjs
