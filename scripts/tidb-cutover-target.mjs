@@ -1,5 +1,5 @@
 // Preserve the failed partial copy in /srougimed and use a fresh database.
-export const cutoverDatabase = 'srougimed_cutover_20261228';
+export const cutoverDatabase = 'srougimed_cutover_20261228_retry2';
 
 export function cutoverUri(uri) {
   if (!uri) throw Error('TARGET_DATABASE_URL_MISSING');
@@ -9,3 +9,4 @@ export function cutoverUri(uri) {
   url.pathname = '/' + cutoverDatabase;
   return url.toString();
 }
+
