@@ -1,0 +1,31 @@
+name: Release Aiven migration write lock
+
+on:
+  workflow_dispatch:
+    inputs:
+      migration_token:
+        description: Token emitted by the fully verified locked copy
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    environment: tidb-migration
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Signal the locked copy to release the Aiven write lock
+        env:
+          TARGET_DATABASE_URL: ${{ secrets.SROUGI_TIDB_MIGRATION_URL }}
+          MIGRATION_TOKEN: ${{ inputs.migration_token }}
+        run: node scripts/release-aiven-write-lock.mjs "$MIGRATION_TOKEN"

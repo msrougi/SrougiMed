@@ -198,6 +198,7 @@ async function main() {
   const copy = process.argv.includes('--copy');
   const diagnose = process.argv.includes('--diagnose');
   const resetPartial = process.argv.includes('--reset-partial');
+  if (copy) throw Error('COPY_REQUIRES_GLOBAL_WRITE_LOCK');
   if ([copy, diagnose, resetPartial].filter(Boolean).length > 1 ||
     process.argv.some(arg => arg.startsWith('--') && !['--copy', '--diagnose', '--reset-partial'].includes(arg))) throw Error('UNKNOWN_OPTION');
   const mysql = (await import('mysql2/promise')).default;
