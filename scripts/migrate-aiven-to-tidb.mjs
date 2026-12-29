@@ -60,18 +60,28 @@ export function tidbConfig(uri) {
     ssl: { minVersion: 'TLSv1.2', rejectUnauthorized: true }, connectTimeout: 15000,
     dateStrings: true, supportBigNumbers: true, bigNumberStrings: true, multipleStatements: false };
 }
-function digestRows(rows, hash) {
+export function digestRows(rows, hash) {
   for (const row of rows) {
     hash.update('R;');
     for (const value of Object.values(row)) {
       if (value === null) { hash.update('N;'); continue; }
-      const bytes = Buffer.isBuffer(value) ? value : Buffer.from(String(value));
+      const bytes = Buffer.isBuffer(value) ? value : Buffer.from(typeof value === 'object' ? canonicalJson(value) : String(value));
       hash.update(`${Buffer.isBuffer(value) ? 'B' : 'S'}${bytes.length}:`);
       hash.update(bytes);
       hash.update(';');
     }
   }
 }
+// mysql2 decodes JSON columns to objects/arrays. Its SQL formatter otherwise
+// expands those values as column assignments or SQL lists inside VALUES.
+function canonicalJson(value) {
+  if (Array.isArray(value)) return '[' + value.map(canonicalJson).join(',') + ']';
+  if (value && typeof value === 'object') return '{' + Object.keys(value).sort()
+    .map(key => JSON.stringify(key) + ':' + canonicalJson(value[key])).join(',') + '}';
+  return JSON.stringify(value);
+}
+export const insertValue = value => value !== null && typeof value === 'object' && !Buffer.isBuffer(value)
+  ? JSON.stringify(value) : value;
 const query = async (db, sql, params = []) => (await db.query({ sql, timeout: 120000 }, params))[0];
 async function tableInfo(db, name) {
   const [columns, key] = await Promise.all([
@@ -182,7 +192,7 @@ export async function migrate(source, target, { copy = false, diagnose = false, 
       for await (const rows of pages(source, table)) {
         const placeholders = rows.map(() => `(${fields.map(() => '?').join(',')})`).join(',');
         await query(target, `INSERT INTO ${quote(table.name)} (${fields.map(quote).join(',')}) VALUES ${placeholders}`,
-          rows.flatMap(row => fields.map(field => row[field])));
+          rows.flatMap(row => fields.map(field => insertValue(row[field]))));
         copied += rows.length;
       }
       const from = await fingerprint(source, table);
@@ -225,3 +235,4 @@ async function main() {
   } finally { if (target) await target.end(); if (source) await source.end(); }
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) await main();
+
