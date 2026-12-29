@@ -14,6 +14,7 @@ on:
           - copy
           - handoff-render
           - diagnose-collations
+          - prepare-fresh-target
 
 permissions:
   contents: read
@@ -70,3 +71,8 @@ jobs:
           SOURCE_DATABASE_URL: ${{ secrets.SROUGI_AIVEN_MIGRATION_URL }}
           TARGET_DATABASE_URL: ${{ secrets.SROUGI_TIDB_MIGRATION_URL }}
         run: node scripts/diagnose-tidb-collations.mjs
+      - name: Create a fresh empty TiDB database without changing the partial copy
+        if: inputs.phase == 'prepare-fresh-target'
+        env:
+          TARGET_DATABASE_URL: ${{ secrets.SROUGI_TIDB_MIGRATION_URL }}
+        run: node scripts/prepare-fresh-tidb-target.mjs
