@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { tidbCreateTable, tidbConfig, normalizeMysqlIdentifiers, copiedColumnNames, safePartialReset } from './migrate-aiven-to-tidb.mjs';
+import { createHash } from 'node:crypto';
+import { tidbCreateTable, tidbConfig, normalizeMysqlIdentifiers, copiedColumnNames, safePartialReset, insertValue, digestRows } from './migrate-aiven-to-tidb.mjs';
 import { cutoverDatabase, cutoverUri } from './tidb-cutover-target.mjs';
 
 test('preserves the unique-CPF generated column while removing its unsupported NULLIF', () => {
@@ -64,3 +65,17 @@ test('fresh cutover URI keeps TLS options and refuses a changed source database'
   assert.equal(output.searchParams.get('ssl-mode'), 'REQUIRED');
   assert.throws(() => cutoverUri(input.replace('/srougimed?', '/other?')), /UNEXPECTED_TARGET/);
 });
+
+test('serializes mysql2 decoded JSON objects and arrays as single SQL values', () => {
+  assert.equal(insertValue({ recovered: 3, sourceRows: 4 }), '{"recovered":3,"sourceRows":4}');
+  assert.equal(insertValue([{ note: 'fax' }]), '[{"note":"fax"}]');
+  assert.equal(insertValue(null), null);
+  assert.deepEqual(insertValue(Buffer.from('abc')), Buffer.from('abc'));
+});
+
+test('hashes JSON content independent of key order and detects a changed value', () => {
+  const hash = value => { const h = createHash('sha256'); digestRows([{ details: value }], h); return h.digest('hex'); };
+  assert.equal(hash({ a: 1, nested: { x: 2, y: [3] } }), hash({ nested: { y: [3], x: 2 }, a: 1 }));
+  assert.notEqual(hash({ a: 1 }), hash({ a: 2 }));
+});
+
